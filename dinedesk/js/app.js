@@ -40,12 +40,12 @@ const views = {
     <div class="card"><h3>Current bill</h3>
     <label>Order type<select data-bill="type">${options(['Dine-in', 'Takeaway'], bill.type)}</select></label>
     <label>Table<select data-bill="table"><option value="">Select table</option>${options(db.tables.map(t => t.no), bill.table)}</select></label>
-    ${field('Customer name (optional)', 'name')}${field('Phone (optional)', 'phone', 'tel')}
+    ${field('Customer name (optional)', 'name')}${field('Phone (for WhatsApp bill)', 'phone', 'tel')}
     ${bill.items.map(i => `<div class="row spread"><span>${esc(i.name)}</span><span>${btn('−', 'less', i.id)} ${i.qty} ${btn('+', 'more', i.id)} ${btn('✕', 'drop', i.id, 'del')}</span></div>`).join('') || '<p>Add items to start a bill.</p>'}
     ${field('Discount %', 'discount', 'number', 'min="0" max="100"')}${field('GST %', 'gstRate', 'number', 'min="0" max="100"')}
     <label>Payment<select data-bill="pay">${options(['Cash', 'UPI', 'Card'], bill.pay)}</select></label>
     <div id="totals">${totalsHtml()}</div>
-    <div class="row">${btn('Save and print', 'pay', '', '')}${bill.orderId ? '' : btn('Send to kitchen', 'kitchen')}${btn('Clear', 'clear', '', 'del')}</div></div></div>`;
+    <div class="row">${btn('Payment done', 'pay', '', '')}${bill.orderId ? '' : btn('Send to kitchen', 'kitchen')}${btn('Clear', 'clear', '', 'del')}</div></div></div>`;
   },
   tables() {
     return btn('Add table', 'editTable', '', '') + `<p></p><div class="grid">${db.tables.map(t => `<div class="card ${t.status}"><h3>Table ${esc(t.no)}</h3>${t.seats} seats<br><select data-status="tables" data-id="${t.id}">${options(['Available', 'Occupied', 'Reserved'], t.status)}</select><div class="row">${btn('Edit', 'editTable', t.id)}${btn('Delete', 'delTable', t.id, 'del')}</div></div>`).join('')}</div>`;
@@ -144,6 +144,21 @@ function invoice(s) {
   ${grid(['Item', 'Qty', 'Amount'], s.items.map(i => tr([esc(i.name), i.qty, money(i.price * i.qty)])))}
   <p>Subtotal ${money(s.sub)}<br>Discount ${money(s.discount)}<br>GST (${s.gstRate}%) ${money(s.gst)}<br><b>Total ${money(s.total)}</b><br>Paid by ${s.pay}</p><center>${esc(c.footer)}</center>`;
 }
+// Opens the customer's WhatsApp chat with the bill typed in; staff press Send
+function sendBill(s) {
+  if (!/^\d{10}$/.test(s.phone)) return toast('No customer phone number on this bill');
+  const c = db.settings, amount = n => c.currency + Number(n).toFixed(2);
+  const text = [c.name, c.gstin && 'GSTIN: ' + c.gstin, `Invoice ${s.no}, ${when(s.time)}`, '',
+    ...s.items.map(i => `${i.qty} x ${i.name}: ${amount(i.price * i.qty)}`), '',
+    `Subtotal: ${amount(s.sub)}`, s.discount && `Discount: ${amount(s.discount)}`, `GST (${s.gstRate}%): ${amount(s.gst)}`,
+    `Total: ${amount(s.total)} (paid by ${s.pay})`, '', c.footer].filter(x => x || x === '').join('\n');
+  window.open(`https://wa.me/91${s.phone}?text=${encodeURIComponent(text)}`, '_blank', 'noopener');
+}
+function showInvoice(s) {
+  const m = $('#modal');
+  m.innerHTML = `${invoice(s)}<div class="row">${s.phone ? btn('Send on WhatsApp', 'sendInv', s.id, '') : ''}${btn('Print', 'printInv', s.id)}<form method="dialog"><button class="btn alt">Close</button></form></div>`;
+  if (!m.open) m.showModal();
+}
 function billError() {
   if (!bill.items.length) return 'Add at least one item';
   if (bill.type === 'Dine-in' && !bill.table) return 'Select a table';
@@ -190,7 +205,9 @@ const actions = {
     Object.assign(order, { billed: true, total: t.total, items: bill.items, table, type: bill.type });
     const seat = db.tables.find(x => x.no === table);
     if (seat && !db.orders.some(o => !o.billed && o.table === table)) seat.status = 'Available';
-    db.sales.push(sale); bill = newBill(); commit('Bill saved'); printHtml(invoice(sale));
+    db.sales.push(sale); bill = newBill(); commit('Bill saved');
+    if (sale.phone) sendBill(sale);
+    showInvoice(sale);
   },
   billOrder(id) {
     const o = byId('orders', id);
@@ -255,11 +272,8 @@ const actions = {
     db.settings.url = url; save();
     $('#qr').innerHTML = ''; new QRCode($('#qr'), { text: url, width: 200, height: 200 });
   },
-  viewInv(id) {
-    const m = $('#modal');
-    m.innerHTML = invoice(byId('sales', id)) + '<form method="dialog"><button class="btn">Close</button></form>';
-    m.showModal();
-  },
+  viewInv: id => showInvoice(byId('sales', id)),
+  sendInv: id => sendBill(byId('sales', id)),
   printInv: id => printHtml(invoice(byId('sales', id))),
   csv() {
     const cell = v => `"${String(v).replace(/^[=+\-@]/, "'$&").replace(/"/g, '""')}"`;
