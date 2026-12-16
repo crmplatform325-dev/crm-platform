@@ -171,25 +171,37 @@ function billPdf(s) {
   });
   const height = Math.max(80, canvas.height * 80 / 600);
   const doc = new window.jspdf.jsPDF({ unit: 'mm', format: [80, height] });
-  doc.addImage(canvas.toDataURL('image/png'), 'PNG', 0, 0, 80, canvas.height * 80 / 600);
+  doc.addImage(canvas.toDataURL('image/jpeg', 0.85), 'JPEG', 0, 0, 80, canvas.height * 80 / 600);
   return doc;
 }
-// Phones attach the PDF through the share menu. Computers download it and open the chat.
+// Uploads the PDF and opens the customer's chat with the message typed in
 function sendBill(s) {
+  if (!/^\d{10}$/.test(s.phone)) return toast('No customer phone number on this bill');
+  if (!window.uploadBill) return toast('Bill links work only on the signed-in online site');
   if (!window.jspdf) return toast('PDF tool not loaded. Check the internet and try again.');
-  const doc = billPdf(s), name = s.no + '.pdf';
-  const file = new File([doc.output('blob')], name, { type: 'application/pdf' });
-  if (matchMedia('(pointer: coarse)').matches && navigator.canShare?.({ files: [file] })) {
-    navigator.share({ files: [file], title: name }).catch(e => { if (e.name !== 'AbortError') toast('Tap Send PDF to try again'); });
-    return;
+  if (!s.code) { // long random name, so bill links cannot be guessed
+    s.code = Array.from(crypto.getRandomValues(new Uint8Array(12)), n => n.toString(16).padStart(2, '0')).join('');
+    save();
   }
-  doc.save(name);
-  if (/^\d{10}$/.test(s.phone)) window.open(`https://wa.me/91${s.phone}?text=${encodeURIComponent('Your bill from ' + db.settings.name)}`, '_blank', 'noopener');
-  toast(`Attach ${name} from Downloads in the chat`);
+  const { link, done } = uploadBill(s.code + '.pdf', billPdf(s).output('blob'));
+  done.catch(e => alert('The PDF did not upload, so the link will not work yet: ' + e.message + '\nOpen the bill and send it again.'));
+  const c = db.settings, symbol = c.currency === '₹' ? 'Rs.' : c.currency;
+  const date = new Date(s.time).toLocaleString('en-GB', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }).replace(',', '');
+  const text = `Dear ${s.name === 'Walk-in' ? 'Customer' : s.name},
+
+Thank you for your recent order at ${c.name}!
+Your invoice is now available. 🪄
+
+💰 Amount : ${symbol}${Number(s.total.toFixed(2))}
+📅 Date : ${date}
+🔗 View Invoice : ${link}
+
+How was your experience with your order at ${c.name} today?`;
+  window.open(`https://api.whatsapp.com/send?phone=91${s.phone}&text=${encodeURIComponent(text)}`, '_blank', 'noopener');
 }
 function showInvoice(s) {
   const m = $('#modal');
-  m.innerHTML = `${invoice(s)}<div class="row">${btn('Send PDF', 'sendInv', s.id, '')}${btn('Print', 'printInv', s.id)}<form method="dialog"><button class="btn alt">Close</button></form></div>`;
+  m.innerHTML = `${invoice(s)}<div class="row">${btn('Send on WhatsApp', 'sendInv', s.id, '')}${btn('Print', 'printInv', s.id)}<form method="dialog"><button class="btn alt">Close</button></form></div>`;
   if (!m.open) m.showModal();
 }
 function billError() {
