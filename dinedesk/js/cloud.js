@@ -81,6 +81,15 @@
     if (added) toast(`${added} new customer order(s)`);
   }
 
+  // PDF bills: returns the link at once, and finishes uploading in the background
+  window.uploadBill = (name, file) => {
+    const bucket = sb.storage.from('b');
+    const done = bucket.upload(name, file, { contentType: 'application/pdf' }).then(({ error }) => {
+      if (error && !/exists|duplicate/i.test(error.message)) throw error;
+    });
+    return { link: bucket.getPublicUrl(name).data.publicUrl, done };
+  };
+
   async function enter() {
     const me = check(await sb.rpc('my_restaurant'));
     if (!me) { await sb.auth.signOut(); throw new Error('No restaurant is linked to this account'); }
