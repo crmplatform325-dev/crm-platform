@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title>DineDesk Owner Portal</title>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<main>
+  <h1>DineDesk subscriptions</h1>
+  <p id="message" role="alert"></p>
+  <form id="login" class="card">
+    <label>Owner email<input name="email" type="email" required></label>
+    <label>Password<input name="password" type="password" required></label>
+    <button class="btn">Sign in</button>
+  </form>
+  <section id="panel" hidden>
+    <div class="row spread"><button class="btn" id="add">Add restaurant</button><button class="btn alt" id="out">Sign out</button></div>
+    <div class="grid" id="summary"></div>
+    <div class="scroll" id="list"></div>
+  </section>
+</main>
+<dialog id="modal"></dialog>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script src="js/config.js"></script>
+<script src="js/owner.js"></script>
+</body>
+</html>
