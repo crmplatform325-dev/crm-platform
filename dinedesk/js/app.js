@@ -83,6 +83,7 @@ function filtered() {
   return db.sales.filter(s => { const d = day(new Date(s.time)); return (!from || d >= from) && (!to || d <= to); }).reverse();
 }
 function render() {
+  if (db.settings.logo) logo.src = db.settings.logo;
   $('#title').textContent = PAGES[page][0];
   $('#side h2').textContent = db.settings.name;
   $('#nav').innerHTML = Object.entries(PAGES).map(([k, [name, icon]]) => `<button data-page="${k}" class="${k === page ? 'on' : ''}"><i data-lucide="${icon}"></i>${name}</button>`).join('');
@@ -144,19 +145,51 @@ function invoice(s) {
   ${grid(['Item', 'Qty', 'Amount'], s.items.map(i => tr([esc(i.name), i.qty, money(i.price * i.qty)])))}
   <p>Subtotal ${money(s.sub)}<br>Discount ${money(s.discount)}<br>GST (${s.gstRate}%) ${money(s.gst)}<br><b>Total ${money(s.total)}</b><br>Paid by ${s.pay}</p><center>${esc(c.footer)}</center>`;
 }
-// Opens the customer's WhatsApp chat with the bill typed in; staff press Send
-function sendBill(s) {
-  if (!/^\d{10}$/.test(s.phone)) return toast('No customer phone number on this bill');
+// PDF library, loaded once
+document.head.append(Object.assign(document.createElement('script'), { src: 'https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js' }));
+const logo = new Image();
+
+// The receipt is drawn on a canvas so that ₹ and Indian-language names print correctly
+function billPdf(s) {
   const c = db.settings, amount = n => c.currency + Number(n).toFixed(2);
-  const text = [c.name, c.gstin && 'GSTIN: ' + c.gstin, `Invoice ${s.no}, ${when(s.time)}`, '',
-    ...s.items.map(i => `${i.qty} x ${i.name}: ${amount(i.price * i.qty)}`), '',
-    `Subtotal: ${amount(s.sub)}`, s.discount && `Discount: ${amount(s.discount)}`, `GST (${s.gstRate}%): ${amount(s.gst)}`,
-    `Total: ${amount(s.total)} (paid by ${s.pay})`, '', c.footer].filter(x => x || x === '').join('\n');
-  window.open(`https://wa.me/91${s.phone}?text=${encodeURIComponent(text)}`, '_blank', 'noopener');
+  const rows = [[c.name, '', 'title'], [c.address, '', 'mid'], [c.phone, '', 'mid'], c.gstin && ['GSTIN: ' + c.gstin, '', 'mid'], [''],
+    ['Invoice ' + s.no], [when(s.time)], [`${s.name} ${s.phone}`], [s.type + (s.table ? ', Table ' + s.table : '')], [''],
+    ...s.items.map(i => [`${i.qty} x ${i.name}`, amount(i.price * i.qty)]), [''],
+    ['Subtotal', amount(s.sub)], s.discount && ['Discount', '-' + amount(s.discount)], [`GST (${s.gstRate}%)`, amount(s.gst)],
+    ['Total', amount(s.total), 'title'], ['Paid by ' + s.pay], [''], [c.footer, '', 'mid']].filter(Boolean);
+  const top = logo.complete && logo.naturalWidth ? 110 : 20;
+  const canvas = document.createElement('canvas'); canvas.width = 600; canvas.height = top + rows.length * 34 + 30;
+  const x = canvas.getContext('2d');
+  x.fillStyle = '#fff'; x.fillRect(0, 0, 600, canvas.height); x.fillStyle = '#000';
+  if (top > 20) { const w = Math.min(240, logo.naturalWidth * 90 / logo.naturalHeight); x.drawImage(logo, 300 - w / 2, 10, w, 90); }
+  rows.forEach(([left, right, style], n) => {
+    const y = top + n * 34 + 26;
+    x.font = `${style === 'title' ? 'bold 28px' : '22px'} sans-serif`;
+    x.textAlign = style === 'mid' || (style === 'title' && !right) ? 'center' : 'left';
+    x.fillText(left, x.textAlign === 'center' ? 300 : 24, y, right ? 380 : 552);
+    if (right) { x.textAlign = 'right'; x.fillText(right, 576, y, 180); }
+  });
+  const height = Math.max(80, canvas.height * 80 / 600);
+  const doc = new window.jspdf.jsPDF({ unit: 'mm', format: [80, height] });
+  doc.addImage(canvas.toDataURL('image/png'), 'PNG', 0, 0, 80, canvas.height * 80 / 600);
+  return doc;
+}
+// Phones attach the PDF through the share menu. Computers download it and open the chat.
+function sendBill(s) {
+  if (!window.jspdf) return toast('PDF tool not loaded. Check the internet and try again.');
+  const doc = billPdf(s), name = s.no + '.pdf';
+  const file = new File([doc.output('blob')], name, { type: 'application/pdf' });
+  if (matchMedia('(pointer: coarse)').matches && navigator.canShare?.({ files: [file] })) {
+    navigator.share({ files: [file], title: name }).catch(e => { if (e.name !== 'AbortError') toast('Tap Send PDF to try again'); });
+    return;
+  }
+  doc.save(name);
+  if (/^\d{10}$/.test(s.phone)) window.open(`https://wa.me/91${s.phone}?text=${encodeURIComponent('Your bill from ' + db.settings.name)}`, '_blank', 'noopener');
+  toast(`Attach ${name} from Downloads in the chat`);
 }
 function showInvoice(s) {
   const m = $('#modal');
-  m.innerHTML = `${invoice(s)}<div class="row">${s.phone ? btn('Send on WhatsApp', 'sendInv', s.id, '') : ''}${btn('Print', 'printInv', s.id)}<form method="dialog"><button class="btn alt">Close</button></form></div>`;
+  m.innerHTML = `${invoice(s)}<div class="row">${btn('Send PDF', 'sendInv', s.id, '')}${btn('Print', 'printInv', s.id)}<form method="dialog"><button class="btn alt">Close</button></form></div>`;
   if (!m.open) m.showModal();
 }
 function billError() {
