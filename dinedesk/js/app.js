@@ -75,7 +75,7 @@ const views = {
     const s = db.settings;
     const labels = { name: 'Restaurant name', address: 'Address', phone: 'Contact number', gstin: 'GSTIN', gst: 'GST %', currency: 'Currency symbol', footer: 'Invoice footer', hours: 'Opening hours' };
     return `<form id="settings" class="card">${Object.entries(labels).map(([k, l]) => `<label>${l}<input name="${k}" value="${esc(s[k])}" ${k === 'gst' ? 'type="number" min="0" max="100" step="0.01" required' : ['name', 'currency'].includes(k) ? 'required' : ''}></label>`).join('')}
-    <label>Logo<input type="file" name="logo" accept="image/*"></label><button class="btn">Save settings</button> ${btn('Reset demo data', 'reset', '', 'del')}</form>`;
+    ${s.logo ? `<p>Current logo<br><img src="${esc(s.logo)}" alt="Saved logo" style="max-height:80px;max-width:200px"><br>${btn('Remove logo', 'removeLogo', '', 'del')}</p>` : ''}<label>${s.logo ? 'Change logo' : 'Logo'}<input type="file" name="logo" accept="image/*"></label><button class="btn">Save settings</button> ${btn('Reset demo data', 'reset', '', 'del')}</form>`;
   }
 };
 
@@ -85,7 +85,7 @@ function filtered() {
 function render() {
   if (db.settings.logo) logo.src = db.settings.logo;
   $('#title').textContent = PAGES[page][0];
-  $('#side h2').textContent = db.settings.name;
+  $('#side h2').innerHTML = (db.settings.logo ? `<img src="${esc(db.settings.logo)}" alt="" style="max-width:100%;max-height:60px;background:#fff;border-radius:6px;display:block">` : '') + esc(db.settings.name);
   $('#nav').innerHTML = Object.entries(PAGES).map(([k, [name, icon]]) => `<button data-page="${k}" class="${k === page ? 'on' : ''}"><i data-lucide="${icon}"></i>${name}</button>`).join('');
   $('#view').innerHTML = views[page]();
   window.lucide?.createIcons();
@@ -121,14 +121,14 @@ function modal(title, fields, values, onSave) {
   m.showModal();
 }
 // Resize uploads so they fit in LocalStorage
-function shrink(file) {
+function shrink(file, type = 'image/jpeg') {
   return new Promise(done => {
     const img = new Image();
     img.onload = () => {
       const c = document.createElement('canvas'), k = Math.min(1, 400 / img.width);
       c.width = img.width * k; c.height = img.height * k;
       c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
-      URL.revokeObjectURL(img.src); done(c.toDataURL('image/jpeg', 0.7));
+      URL.revokeObjectURL(img.src); done(c.toDataURL(type, 0.7));
     };
     img.onerror = () => { toast('That image could not be read'); done(''); };
     img.src = URL.createObjectURL(file);
@@ -327,6 +327,7 @@ const actions = {
     a.href = URL.createObjectURL(new Blob(['\ufeff' + rows.map(r => r.map(cell).join(',')).join('\n')], { type: 'text/csv' }));
     a.download = 'sales.csv'; a.click(); URL.revokeObjectURL(a.href);
   },
+  removeLogo() { if (confirm('Remove the logo?')) { db.settings.logo = ''; logo.removeAttribute('src'); commit('Logo removed'); } },
   reset() { if (confirm('Delete all data and restore the sample data?')) { localStorage.removeItem(KEY); load(); bill = newBill(); commit('Demo data restored'); } }
 };
 
@@ -355,7 +356,7 @@ document.addEventListener('submit', async e => {
   if (e.target.id !== 'settings') return;
   e.preventDefault();
   const data = Object.fromEntries(new FormData(e.target));
-  data.logo = data.logo.size ? await shrink(data.logo) : db.settings.logo;
+  data.logo = (data.logo.size && await shrink(data.logo, 'image/png')) || db.settings.logo;
   data.gst = Number(data.gst);
   Object.assign(db.settings, data); bill.gstRate = data.gst; commit('Settings saved');
 });
